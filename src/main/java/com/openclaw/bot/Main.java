@@ -22,8 +22,11 @@ import java.nio.file.Path;
  * Entry point. Usage examples:
  *
  * <pre>
- *   # live mode (Nasdaq public API + local Ollama)
- *   java -jar target/nasdaq-swing-bot-0.1.0.jar --symbol COMP --interval 60
+ *   # live mode: any US ticker via Finnhub (default provider) — needs FINNHUB_API_KEY
+ *   java -jar target/nasdaq-swing-bot-0.1.0.jar --symbol AAPL --interval 60
+ *
+ *   # keyless live mode: Nasdaq public API (indexes or stocks, auto-detected)
+ *   java -jar target/nasdaq-swing-bot-0.1.0.jar --provider NASDAQ --symbol AAPL
  *
  *   # one tick, then exit (good for cron / smoke test)
  *   java -jar target/nasdaq-swing-bot-0.1.0.jar --once
@@ -38,11 +41,14 @@ import java.nio.file.Path;
  */
 /**
  * Entry point for the OpenClaw Nasdaq Swing Bot.
- * <p>This class is responsible for parsing command-line arguments, configuring all
- * necessary services (MarketDataProvider, AiNarrator, EmailSender, StateStore),
- * and wiring them together to start the main polling loop in {@link NasdaqBot}.
+ *
+ * <p>This class is responsible for parsing command-line arguments, configuring all necessary
+ * services (MarketDataProvider, AiNarrator, EmailSender, StateStore), and wiring them together to
+ * start the main polling loop in {@link NasdaqBot}.
+ *
  * <p>It supports three primary modes: live polling, single-tick execution, and offline demo mode
  * (using a loopback SMTP sink).
+ *
  * @author OpenClaw Development Team
  */
 public final class Main {
@@ -90,7 +96,9 @@ public final class Main {
     } else if (cfg.provider == BotConfig.MarketProvider.FINNHUB) {
       if (cfg.finnhubApiKey.isEmpty()) {
         throw new IllegalStateException(
-            "Provider FINNHUB requires an API key (set FINNHUB_API_KEY or --finnhub-key)");
+            "Provider FINNHUB (default) requires an API key: set FINNHUB_API_KEY or pass"
+                + " --finnhub-key KEY. For a keyless run use --provider NASDAQ or --provider"
+                + " YAHOO.");
       }
       market = new FinnhubClient(cfg.symbol, cfg.finnhubApiKey);
     } else {
@@ -129,12 +137,12 @@ public final class Main {
     System.out.println(
         """
         Usage: java -jar nasdaq-swing-bot-0.1.0.jar [options]
-          --symbol SYM          index symbol (COMP default, NDX, ^IXIC for Yahoo)
+          --symbol SYM          any ticker (COMP default; e.g. AAPL, MSFT, ^NDX)
           --interval SEC        polling interval (default 60)
           --once                run a single tick then exit
           --demo                replay mode + built-in SMTP sink (no real email)
           --replay FILE         CSV of millis,price for --demo / CSV provider
-          --provider NAME       NASDAQ | YAHOO | FINNHUB | CSV (default NASDAQ)
+          --provider NAME       NASDAQ | YAHOO | FINNHUB | CSV (default FINNHUB)
           --finnhub-key KEY    Finnhub API key (env FINNHUB_API_KEY; required for FINNHUB)
           --model MODEL         local Ollama model tag
           --ollama-url URL      Ollama server base URL (default http://localhost:11434)

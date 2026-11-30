@@ -6,10 +6,13 @@ import java.nio.file.Path;
 /** Runtime configuration for the bot. Precedence: JVM arg > environment variable > default. */
 /**
  * Configuration holder for the entire bot.
- * <p>Uses the Builder pattern to allow flexible configuration through CLI flags and environment variables.
- * <p>This class holds critical design choices, such as the swing detection parameters
- * ({@link #swingConfirm}, {@link #swingMinDeltaPct}) and the communication endpoints
- * (Ollama, SMTP).
+ *
+ * <p>Uses the Builder pattern to allow flexible configuration through CLI flags and environment
+ * variables.
+ *
+ * <p>This class holds critical design choices, such as the swing detection parameters ({@link
+ * #swingConfirm}, {@link #swingMinDeltaPct}) and the communication endpoints (Ollama, SMTP).
+ *
  * @author OpenClaw Development Team
  */
 public final class BotConfig {
@@ -105,8 +108,18 @@ public final class BotConfig {
         + swingMinDeltaPct;
   }
 
+  /** Human-readable label for the active market-data source (used in alert emails). */
+  public String marketLabel() {
+    return switch (provider) {
+      case FINNHUB -> "Finnhub";
+      case YAHOO -> "Yahoo Finance";
+      case CSV -> "CSV replay";
+      default -> "Nasdaq public API";
+    };
+  }
+
   public static final class Builder {
-    private MarketProvider provider = MarketProvider.NASDAQ;
+    private MarketProvider provider = MarketProvider.FINNHUB;
     private String symbol = "COMP";
     private long intervalSeconds = 60;
     private boolean once = false;

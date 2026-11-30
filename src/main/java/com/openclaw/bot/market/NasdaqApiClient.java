@@ -13,14 +13,17 @@ import java.time.Instant;
 import java.util.Locale;
 
 /**
- * Market data provider backed by the public Nasdaq API (api.nasdaq.com). No API key required.
- * Symbols: COMP (Nasdaq Composite), NDX (Nasdaq-100), etc.
+ * Market data provider backed by the public Nasdaq API (api.nasdaq.com). No API key required. Works
+ * for any US symbol: index aliases (<code>COMP</code> → <code>^IXIC</code>, <code>NDX</code> →
+ * <code>^NDX</code>) and any <code>^</code>-prefixed index are queried with <code>assetclass=index
+ * </code>; everything else (e.g. <code>AAPL</code>, <code>MSFT</code>) is queried with <code>
+ * assetclass=stocks</code>.
  *
  * <p>Endpoints used:
  *
  * <ul>
- *   <li>GET /api/quote/{symbol}/info?assetclass=index — live snapshot, previous close, session day
- *       range
+ *   <li>GET /api/quote/{symbol}/info?assetclass={index|stocks} — live snapshot, previous close,
+ *       session day range
  * </ul>
  */
 public final class NasdaqApiClient implements MarketDataProvider {
@@ -45,7 +48,7 @@ public final class NasdaqApiClient implements MarketDataProvider {
 
   @Override
   public Quote quote() throws IOException {
-    String url = BASE + "/api/quote/" + symbol + "/info?assetclass=index";
+    String url = BASE + "/api/quote/" + symbol + "/info?assetclass=" + assetClass(symbol);
     JsonNode root = getJson(url);
     JsonNode data = root.path("data");
     if (data.isMissingNode()) {
@@ -110,6 +113,16 @@ public final class NasdaqApiClient implements MarketDataProvider {
     } catch (NumberFormatException e) {
       return Double.NaN;
     }
+  }
+
+  /**
+   * Picks the Nasdaq API asset class for a symbol: {@code index} for the friendly aliases and any
+   * {@code ^}-prefixed index, {@code stocks} for everything else (US equities).
+   */
+  static String assetClass(String symbol) {
+    String s = symbol == null ? "" : symbol.trim().toUpperCase();
+    if (s.startsWith("^") || s.equals("COMP") || s.equals("NDX")) return "index";
+    return "stocks";
   }
 
   @Override
