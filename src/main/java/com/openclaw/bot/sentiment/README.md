@@ -270,10 +270,73 @@ mvn test
 
 ---
 
-## 8. Known Pitfalls & Conventions
+## 8. Known Bugs
+
+### Critical
+
+| # | Bug | Location |
+|---|-----|----------|
+| **BUG-1** | **Model reload per headline in batch mode.** `SentimentCli.analyzeOne()` creates a new `FinBertSentiment` per headline and closes it in `finally`, triggering a full DJL PyTorch model reload from disk every time. For N headlines, this is N model loads. `FinBertSentiment.analyzeBatch(List)` exists (shared predictor) but is never called. | `SentimentCli.java:171,232` |
+| **BUG-2** | **Mismatched model name in human output.** `printHuman()` line 88 defaults the display label to `"qwen3.5:9b"`, but `analyzeOne()` line 165 defaults the actual Ollama call to `"gemma4-e4b-64k:latest"`. When `--model` is omitted, the output says "Escalated to Ollama (qwen3.5:9b)" while actually calling gemma4-e4b-64k. | `SentimentCli.java:88,165` |
+
+### High
+
+| # | Bug | Location |
+|---|-----|----------|
+| **BUG-3** | **Hardcoded absolute paths.** `NewsPoller` uses `/home/mloayzag/models/finbert` and `/home/mloayzag/.finnhub_seen.json` literally. Not portable to other machines or users. | `NewsPoller.java:33,35` |
+| **BUG-4** | **Unbounded memory growth in aggregator.** `SentimentAggregator.scores` and `deepBySymbol` maps append entries forever; `score()` skips stale ones but never removes them. A long-running `NewsPoller` leaks memory linearly. | `SentimentAggregator.java:22-23,163-178` |
+| **BUG-5** | **Inconsistent disagreement escalation.** The CLI uses opposite-side-only matching (`positive/negative` pairs, neutral never escalates). The aggregator uses `!a.equals(b)` which escalates on ANY mismatch including neutral/positive and neutral/negative. This contradicts the stated design. | `SentimentCli.java:194-198` vs `SentimentAggregator.java:121` |
+
+### Medium
+
+| # | Bug | Location |
+|---|-----|----------|
+| **BUG-6** | **No graceful shutdown in NewsPoller.** `while(true)` + `Thread.sleep()` — no shutdown hook, no `InterruptedException` handling. Ctrl+C may kill mid-poll before `seen.save()` runs. | `NewsPoller.java:51-75` |
+
+---
+
+## 9. Improvement Backlog
+
+### P0 (fixes critical/high bugs)
+
+| # | Improvement |
+|---|-------------|
+| **IMP-1** | Share one `FinBertSentiment` instance across the batch loop; use `analyzeBatch(List)` for the fast path. Fixes **BUG-1**. |
+| **IMP-2** | Fix `printHuman` to use the same default model as `analyzeOne` (pass resolved model through, or default both to `"gemma4-e4b-64k:latest"`). Fixes **BUG-2**. |
+| **IMP-3** | Replace hardcoded paths with env vars (`FINBERT_MODEL_PATH`, `SEEN_STORE_PATH`) with sensible defaults. Fixes **BUG-3**. |
+
+### P1 (fixes high/medium bugs)
+
+| # | Improvement |
+|---|-------------|
+| **IMP-4** | Unify disagreement logic: extract `oppositeSides(FinBertLabel, FinGptLabel): boolean` as a shared utility; use the opposite-side-only rule everywhere. Fixes **BUG-5**. |
+| **IMP-5** | Add periodic eviction of stale entries from `scores` and `deepBySymbol` maps after each `ingest()` (prune entries older than `WINDOW`). Fixes **BUG-4**. |
+| **IMP-6** | Add `Runtime.getRuntime().addShutdownHook(...)` to `NewsPoller` with a `volatile boolean running` flag and `seen.save()` on exit. Fixes **BUG-6**. |
+
+### P2 (code quality & resource efficiency)
+
+| # | Improvement |
+|---|-------------|
+| **IMP-7** | Reuse `HttpClient`, `FinGptSentiment`, and `OllamaSentimentAnalyzer` instances across the batch loop / poll cycle instead of creating one per headline/article. |
+| **IMP-8** | Replace `long[]` array in `SeenStore` with a record (`record SeenState(long maxId, long maxDatetime) {}`). |
+| **IMP-9** | Refactor `SentimentCli.parseArgs()` to use a proper CLI library (picocli) or at minimum clearly separate boolean flags from value flags. |
+
+### P3 (feature completeness)
+
+| # | Improvement |
+|---|-------------|
+| **IMP-10** | Optionally blend deep analysis scores into `SentimentAggregator.score()` — currently deep analyses are collected but never influence the rolling score. |
+| **IMP-11** | Implement `--concurrency N`, `--max-deep-per-batch`, and `--file` Finnhub JSON auto-detection as designed in `addon.md` / `newfile.md` / `notes.md`. |
+| **IMP-12** | Extract `mapFinBertLabel()` into a shared utility (duplicated in `SentimentCli` and `SentimentAggregator`). |
+
+---
+
+## 10. Known Pitfalls & Conventions
 
 - **Port/model:** the package defaults to Ollama on **11434** with `gemma4-e4b-64k:latest` (deep) and `fingpt-sentiment` (cross-check). The bot's dedicated server is on **11435** — do not conflate.
-- **Batch inefficiency:** the CLI's `runBatch` constructs a fresh `FinBertSentiment` per line (model reload per headline). `FinBertSentiment.analyzeBatch(List)` exists and shares one predictor — use it if optimizing batch throughput.
+- **Batch inefficiency:** the CLI's `runBatch` constructs a fresh `FinBertSentiment` per line (model reload per headline). `FinBertSentiment.analyzeBatch(List)` exists and shares one predictor — use it if optimizing batch throughput. **See BUG-1.**
 - **`think=false` + retry:** required for thinking models (empty-content risk). Keep `num_predict >= 500` for narratives.
 - Do **not** rely on `--concurrency N` (documented in planning docs but NOT implemented — batch is sequential).
+- **Disagreement logic differs between CLI and Aggregator:** CLI escalates only on opposite-side disagreement; aggregator escalates on any mismatch. **See BUG-5.**
 - No credentials in this repo: `FINNHUB_API_KEY` / `SMTP_PASSWORD` are environment-only.
+- See also: **[EARS-SPEC.md](EARS-SPEC.md)** for the complete formal specification of every component.
