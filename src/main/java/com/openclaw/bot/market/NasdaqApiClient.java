@@ -13,14 +13,18 @@ import java.time.Instant;
 import java.util.Locale;
 
 /**
- * Market data provider backed by the public Nasdaq API (api.nasdaq.com). No API key required.
- * Symbols: COMP (Nasdaq Composite), NDX (Nasdaq-100), etc.
+ * Market data provider backed by the public Nasdaq API (api.nasdaq.com). No API key required. Works
+ * for any US symbol: index aliases (<code>COMP</code> → <code>^IXIC</code>, <code>NDX</code> →
+ * <code>^NDX</code>) and any <code>^</code>-prefixed index are queried with <code>assetclass=index
+ * </code>; stocks (e.g. <code>AAPL</code>, <code>MSFT</code>) with <code>assetclass=stocks</code>.
+ * If a stock-class lookup is rejected ("Symbol not exists" — e.g. ETFs like <code>SPY</code>), the
+ * request is retried once as <code>assetclass=etf</code>.
  *
  * <p>Endpoints used:
  *
  * <ul>
- *   <li>GET /api/quote/{symbol}/info?assetclass=index — live snapshot, previous close, session day
- *       range
+ *   <li>GET /api/quote/{symbol}/info?assetclass={index|stocks|etf} — live snapshot, previous close,
+ *       session day range
  * </ul>
  */
 public final class NasdaqApiClient implements MarketDataProvider {
@@ -33,28 +37,50 @@ public final class NasdaqApiClient implements MarketDataProvider {
   private final HttpClient http;
   private final ObjectMapper json = new ObjectMapper();
   private final String symbol;
+  private final String baseUrl;
 
   public NasdaqApiClient(String symbol) {
-    this.symbol = symbol;
-    this.http =
+    this(
+        symbol,
+        BASE,
         HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+            .build());
+  }
+
+  /** Package-private constructor for tests (inject fake server base + HttpClient). */
+  NasdaqApiClient(String symbol, String baseUrl, HttpClient http) {
+    this.symbol = symbol;
+    this.baseUrl = baseUrl;
+    this.http = http;
   }
 
   @Override
   public Quote quote() throws IOException {
-    String url = BASE + "/api/quote/" + symbol + "/info?assetclass=index";
-    JsonNode root = getJson(url);
-    JsonNode data = root.path("data");
-    if (data.isMissingNode()) {
-      throw new IOException(
-          "Nasdaq API returned no data payload (status="
+    // Stocks are queried as assetclass=stocks; if the exchange API rejects the symbol there (e.g.
+    // ETFs like SPY answer "Symbol not exists" under stocks), retry once as an ETF.
+    String[] assetClasses =
+        assetClass(symbol).equals("index")
+            ? new String[] {"index"}
+            : new String[] {"stocks", "etf"};
+    String lastError = null;
+    for (String asset : assetClasses) {
+      String url = baseUrl + "/api/quote/" + symbol + "/info?assetclass=" + asset;
+      JsonNode root = getJson(url);
+      JsonNode data = root.path("data");
+      if (!(data.isMissingNode() || data.isNull())) return parseQuote(data);
+      lastError =
+          "Nasdaq API returned no data payload (assetclass="
+              + asset
+              + ", status="
               + root.path("status").path("rCode").asText()
-              + ")");
+              + ")";
     }
+    throw new IOException(lastError);
+  }
 
+  private Quote parseQuote(JsonNode data) {
     JsonNode primary = data.path("primaryData");
     double last = parseNumber(primary.path("lastSalePrice").asText());
 
@@ -110,6 +136,16 @@ public final class NasdaqApiClient implements MarketDataProvider {
     } catch (NumberFormatException e) {
       return Double.NaN;
     }
+  }
+
+  /**
+   * Picks the Nasdaq API asset class for a symbol: {@code index} for the friendly aliases and any
+   * {@code ^}-prefixed index, {@code stocks} for everything else (US equities).
+   */
+  static String assetClass(String symbol) {
+    String s = symbol == null ? "" : symbol.trim().toUpperCase();
+    if (s.startsWith("^") || s.equals("COMP") || s.equals("NDX")) return "index";
+    return "stocks";
   }
 
   @Override

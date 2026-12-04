@@ -14,14 +14,16 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * {@code SentimentCli} serves as the command-line interface entry point for the sentiment analysis subsystem.
- * <p>
- * It acts as an orchestrator, handling command-line argument parsing and routing the input
- * through the necessary analysis stages: fast FinBERT sentiment analysis, optional FinGPT cross-check,
- * and conditional deep LLM analysis via Ollama.
- * <p>
- * Output is designed to be flexible: human-readable text by default, or structured JSON suitable
+ * {@code SentimentCli} serves as the command-line interface entry point for the sentiment analysis
+ * subsystem.
+ *
+ * <p>It acts as an orchestrator, handling command-line argument parsing and routing the input
+ * through the necessary analysis stages: fast FinBERT sentiment analysis, optional FinGPT
+ * cross-check, and conditional deep LLM analysis via Ollama.
+ *
+ * <p>Output is designed to be flexible: human-readable text by default, or structured JSON suitable
  * for piping into tools like `jq`.
+ *
  * @author OpenClaw Development Team
  */
 public final class SentimentCli {
@@ -31,15 +33,16 @@ public final class SentimentCli {
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
   /**
- * Main execution method.
- * <p>
- * Parses command-line arguments to determine the execution mode (single headline, file, or batch).
- * Based on configuration, it executes the core analysis pipeline (`analyzeOne` or `runBatch`)
- * and formats the output according to the requested mode (human-readable or JSON).
- * @param args Command line arguments passed to the program.
- * @throws RuntimeException if a critical failure occurs during argument parsing or execution.
- */
-public static void main(String[] args) {
+   * Main execution method.
+   *
+   * <p>Parses command-line arguments to determine the execution mode (single headline, file, or
+   * batch). Based on configuration, it executes the core analysis pipeline (`analyzeOne` or
+   * `runBatch`) and formats the output according to the requested mode (human-readable or JSON).
+   *
+   * @param args Command line arguments passed to the program.
+   * @throws RuntimeException if a critical failure occurs during argument parsing or execution.
+   */
+  public static void main(String[] args) {
     Map<String, String> opts = parseArgs(args);
 
     if (opts.containsKey("--batch")) {
@@ -91,14 +94,15 @@ public static void main(String[] args) {
   // ------------------------------------------------------------------
 
   /**
- * Executes the sentiment analysis pipeline for a batch of headlines provided in a file.
- * <p>
- * The output is strictly JSON formatted, as human reading of a batch is not practical.
- * It iterates over lines, calling {@code analyzeOne} for each, and collects results
- * into a JSON array, logging errors for individual failures while maintaining the batch structure.
- * @param opts Parsed command line options, must contain the "--batch" flag and file path.
- */
-private static void runBatch(Map<String, String> opts) {
+   * Executes the sentiment analysis pipeline for a batch of headlines provided in a file.
+   *
+   * <p>The output is strictly JSON formatted, as human reading of a batch is not practical. It
+   * iterates over lines, calling {@code analyzeOne} for each, and collects results into a JSON
+   * array, logging errors for individual failures while maintaining the batch structure.
+   *
+   * @param opts Parsed command line options, must contain the "--batch" flag and file path.
+   */
+  private static void runBatch(Map<String, String> opts) {
     Path batchFile = Path.of(opts.get("--batch"));
     List<String> headlines;
     try {
@@ -360,15 +364,16 @@ private static void runBatch(Map<String, String> opts) {
   }
 
   /**
- * Resolves the Ollama context window size from command line arguments.
- * <p>
- * If no argument is provided, returns 0, which signals the underlying
- * {@code OllamaSentimentAnalyzer} to auto-select the context based on the model tag (e.g., 64k).
- * Handles argument parsing and validation for minimum context size (≥ 2048).
- * @param opts Parsed command line options.
- * @return The context window size in tokens, or 0 for auto-selection.
- */
-private static int resolveNumCtx(Map<String, String> opts) {
+   * Resolves the Ollama context window size from command line arguments.
+   *
+   * <p>If no argument is provided, returns 0, which signals the underlying {@code
+   * OllamaSentimentAnalyzer} to auto-select the context based on the model tag (e.g., 64k). Handles
+   * argument parsing and validation for minimum context size (≥ 2048).
+   *
+   * @param opts Parsed command line options.
+   * @return The context window size in tokens, or 0 for auto-selection.
+   */
+  private static int resolveNumCtx(Map<String, String> opts) {
     String raw = opts.get("--num-ctx");
     if (raw == null) {
       return 0; // auto-select based on model tag
@@ -415,12 +420,13 @@ private static int resolveNumCtx(Map<String, String> opts) {
   }
 
   /**
- * Resolves the input headline text from command line arguments, checking for
- * an explicit text argument or attempting to read the content from a specified file.
- * @param opts Parsed command line options.
- * @return The resolved headline string, or {@code null} if no text source is provided.
- */
-private static String resolveText(Map<String, String> opts) {
+   * Resolves the input headline text from command line arguments, checking for an explicit text
+   * argument or attempting to read the content from a specified file.
+   *
+   * @param opts Parsed command line options.
+   * @return The resolved headline string, or {@code null} if no text source is provided.
+   */
+  private static String resolveText(Map<String, String> opts) {
     if (opts.containsKey("--text")) {
       return opts.get("--text");
     }

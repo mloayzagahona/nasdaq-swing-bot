@@ -1,15 +1,23 @@
 /* (C)2026 */
 package com.openclaw.bot.config;
 
+import com.openclaw.bot.decision.DecisionConfig;
+import com.openclaw.bot.decision.TradeSignal;
+import com.openclaw.bot.risk.RiskConfig;
 import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.Set;
 
 /** Runtime configuration for the bot. Precedence: JVM arg > environment variable > default. */
 /**
  * Configuration holder for the entire bot.
- * <p>Uses the Builder pattern to allow flexible configuration through CLI flags and environment variables.
- * <p>This class holds critical design choices, such as the swing detection parameters
- * ({@link #swingConfirm}, {@link #swingMinDeltaPct}) and the communication endpoints
- * (Ollama, SMTP).
+ *
+ * <p>Uses the Builder pattern to allow flexible configuration through CLI flags and environment
+ * variables.
+ *
+ * <p>This class holds critical design choices, such as the swing detection parameters ({@link
+ * #swingConfirm}, {@link #swingMinDeltaPct}) and the communication endpoints (Ollama, SMTP).
+ *
  * @author OpenClaw Development Team
  */
 public final class BotConfig {
@@ -50,6 +58,10 @@ public final class BotConfig {
   public final int swingConfirm; // bars left/right to confirm a swing point
   public final double swingMinDeltaPct;
 
+  public final DecisionConfig decision;
+  public final RiskConfig risk;
+  public final boolean decisionEnabled;
+
   private BotConfig(Builder b) {
     this.provider = b.provider;
     this.symbol = b.symbol;
@@ -73,6 +85,9 @@ public final class BotConfig {
     this.captureDir = b.captureDir;
     this.swingConfirm = b.swingConfirm;
     this.swingMinDeltaPct = b.swingMinDeltaPct;
+    this.decision = b.decision.build();
+    this.risk = b.risk.build();
+    this.decisionEnabled = b.decisionEnabled;
   }
 
   public static BotConfig defaults() {
@@ -102,11 +117,31 @@ public final class BotConfig {
         + " swingConfirm="
         + swingConfirm
         + " minDelta%="
-        + swingMinDeltaPct;
+        + swingMinDeltaPct
+        + " decision="
+        + decision.minConfluence()
+        + "/"
+        + decision.cooldownMillis()
+        + "ms risk=atrMult:"
+        + risk.atrMultiplier()
+        + " rr:"
+        + risk.targetRiskReward()
+        + " risk%:"
+        + risk.riskPercent();
+  }
+
+  /** Human-readable label for the active market-data source (used in alert emails). */
+  public String marketLabel() {
+    return switch (provider) {
+      case FINNHUB -> "Finnhub";
+      case YAHOO -> "Yahoo Finance";
+      case CSV -> "CSV replay";
+      default -> "Nasdaq public API";
+    };
   }
 
   public static final class Builder {
-    private MarketProvider provider = MarketProvider.NASDAQ;
+    private MarketProvider provider = MarketProvider.FINNHUB;
     private String symbol = "COMP";
     private long intervalSeconds = 60;
     private boolean once = false;
@@ -131,6 +166,53 @@ public final class BotConfig {
     private Path captureDir = Path.of(System.getenv().getOrDefault("BOT_CAPTURE_DIR", "capture"));
     private int swingConfirm = 2;
     private double swingMinDeltaPct = 0.05;
+    private DecisionConfig.Builder decision = DecisionConfig.builder();
+    private RiskConfig.Builder risk = RiskConfig.builder();
+    private boolean decisionEnabled = false;
+
+    // env fallbacks for decision/risk (CC-034: per-field, not uniform)
+    {
+      String minConf = System.getenv("DECISION_MIN_CONFLUENCE");
+      if (minConf != null && !minConf.isBlank()) {
+        decision = decision.minConfluence(Double.parseDouble(minConf));
+      }
+      String cooldown = System.getenv("DECISION_COOLDOWN_MS");
+      if (cooldown != null && !cooldown.isBlank()) {
+        decision = decision.cooldownMillis(Long.parseLong(cooldown));
+      }
+      String dirs = System.getenv("DECISION_ALLOWED_DIRECTIONS");
+      if (dirs != null && !dirs.isBlank()) {
+        Set<TradeSignal.Direction> parsed = EnumSet.noneOf(TradeSignal.Direction.class);
+        for (String d : dirs.split(",")) {
+          parsed.add(TradeSignal.Direction.valueOf(d.trim().toUpperCase()));
+        }
+        decision = decision.allowedDirections(parsed);
+      }
+      String atrSource = System.getenv("RISK_ATR_SOURCE");
+      if (atrSource != null && !atrSource.isBlank()) {
+        risk = risk.atrSource(RiskConfig.AtrSource.valueOf(atrSource.trim().toUpperCase()));
+      }
+      String atrMult = System.getenv("RISK_ATR_MULTIPLIER");
+      if (atrMult != null && !atrMult.isBlank()) {
+        risk = risk.atrMultiplier(Double.parseDouble(atrMult));
+      }
+      String rr = System.getenv("RISK_TARGET_RR");
+      if (rr != null && !rr.isBlank()) {
+        risk = risk.targetRiskReward(Double.parseDouble(rr));
+      }
+      String pct = System.getenv("RISK_PERCENT");
+      if (pct != null && !pct.isBlank()) {
+        risk = risk.riskPercent(Double.parseDouble(pct));
+      }
+      String equity = System.getenv("RISK_EQUITY");
+      if (equity != null && !equity.isBlank()) {
+        risk = risk.equity(Double.parseDouble(equity));
+      }
+      String enabled = System.getenv("DECISION_ENABLED");
+      if (enabled != null && !enabled.isBlank()) {
+        decisionEnabled = Boolean.parseBoolean(enabled);
+      }
+    }
 
     public Builder provider(MarketProvider v) {
       this.provider = v;
@@ -239,6 +321,159 @@ public final class BotConfig {
 
     public Builder swingMinDeltaPct(double v) {
       if (v >= 0) this.swingMinDeltaPct = v;
+      return this;
+    }
+
+    // --- decision / risk configuration ---
+
+    public Builder decisionEnabled(boolean v) {
+      this.decisionEnabled = v;
+      return this;
+    }
+
+    public Builder decisionMinConfluence(double v) {
+      this.decision =
+          DecisionConfig.builder()
+              .minConfluence(v)
+              .sentimentThreshold(decision.build().sentimentThreshold())
+              .cooldownMillis(decision.build().cooldownMillis())
+              .allowedDirections(decision.build().allowedDirections())
+              .entryPolicy(decision.build().entryPolicy());
+      return this;
+    }
+
+    public Builder decisionSentimentThreshold(double v) {
+      this.decision =
+          DecisionConfig.builder()
+              .minConfluence(decision.build().minConfluence())
+              .sentimentThreshold(v)
+              .cooldownMillis(decision.build().cooldownMillis())
+              .allowedDirections(decision.build().allowedDirections())
+              .entryPolicy(decision.build().entryPolicy());
+      return this;
+    }
+
+    public Builder decisionCooldownMillis(long v) {
+      this.decision =
+          DecisionConfig.builder()
+              .minConfluence(decision.build().minConfluence())
+              .sentimentThreshold(decision.build().sentimentThreshold())
+              .cooldownMillis(v)
+              .allowedDirections(decision.build().allowedDirections())
+              .entryPolicy(decision.build().entryPolicy());
+      return this;
+    }
+
+    public Builder decisionAllowedDirections(Set<TradeSignal.Direction> v) {
+      this.decision =
+          DecisionConfig.builder()
+              .minConfluence(decision.build().minConfluence())
+              .sentimentThreshold(decision.build().sentimentThreshold())
+              .cooldownMillis(decision.build().cooldownMillis())
+              .allowedDirections(v)
+              .entryPolicy(decision.build().entryPolicy());
+      return this;
+    }
+
+    public Builder decisionEntryPolicy(DecisionConfig.EntryPolicy v) {
+      this.decision =
+          DecisionConfig.builder()
+              .minConfluence(decision.build().minConfluence())
+              .sentimentThreshold(decision.build().sentimentThreshold())
+              .cooldownMillis(decision.build().cooldownMillis())
+              .allowedDirections(decision.build().allowedDirections())
+              .entryPolicy(v);
+      return this;
+    }
+
+    public Builder riskAtrSource(RiskConfig.AtrSource v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(v)
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(risk.build().riskPercent())
+              .equity(risk.build().equity())
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskAtrMultiplier(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(v)
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(risk.build().riskPercent())
+              .equity(risk.build().equity())
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskTargetRiskReward(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(v)
+              .riskPercent(risk.build().riskPercent())
+              .equity(risk.build().equity())
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskPercent(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(v)
+              .equity(risk.build().equity())
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskEquity(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(risk.build().riskPercent())
+              .equity(v)
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskMinStopDistancePercent(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(risk.build().riskPercent())
+              .equity(risk.build().equity())
+              .minStopDistancePercent(v)
+              .minSize(risk.build().minSize());
+      return this;
+    }
+
+    public Builder riskMinSize(double v) {
+      this.risk =
+          RiskConfig.builder()
+              .atrSource(risk.build().atrSource())
+              .atrMultiplier(risk.build().atrMultiplier())
+              .targetRiskReward(risk.build().targetRiskReward())
+              .riskPercent(risk.build().riskPercent())
+              .equity(risk.build().equity())
+              .minStopDistancePercent(risk.build().minStopDistancePercent())
+              .minSize(v);
       return this;
     }
 

@@ -18,9 +18,9 @@ src/main/java/com/openclaw/bot/
     MarketDataProvider.java   #   interface { quote(); hasNext(); }
     Quote.java                #   record: symbol, last, prevClose, dayHigh/Low, ts, status
     Sample.java               #   record: millis, price
-    NasdaqApiClient.java      #   live default (api.nasdaq.com, index assetclass)
+    NasdaqApiClient.java      #   keyless option (api.nasdaq.com, asset class auto-detected)
     YahooFinanceClient.java   #   alternative (rate-limited on DC IPs)
-    FinnhubClient.java        #   alternative (requires API key, COMP→^IXIC mapping)
+    FinnhubClient.java        #   default (requires API key; any ticker, COMP→^IXIC mapping)
     CsvReplayProvider.java    #   deterministic offline replay (millis,price CSV)
   swing/
     SwingDetector.java        # fractal rule: confirm bars left/right + minDeltaPct
@@ -78,12 +78,12 @@ StateStore.recordExtremes / recordAlert(fingerprint) → persist to JSON
 
 | Provider | Default? | Source | Notes |
 |----------|:-------:|-------|-------|
-| `NasdaqApiClient` | ✅ | `api.nasdaq.com` (`GET /api/quote/{symbol}/info?assetclass=index`) | Robust number parsing (`"26,214.17"`, `"--"`→NaN). Index symbols (`COMP`, `^IXIC`). |
-| `YahooFinanceClient` | — | Yahoo chart v8 API | Kept for whitelisted environments; Yahoo frequently rate-limits datacenter IPs → prefer Nasdaq. |
-| `FinnhubClient` | — | `finnhub.io/api/v1/quote` | Requires API key (`FINNHUB_API_KEY`); maps `COMP`→`^IXIC`, `NDX`→`^NDX`. |
+| `FinnhubClient` | ✅ | `finnhub.io/api/v1/quote` | Requires API key (`FINNHUB_API_KEY`); works for any ticker, maps `COMP`→`^IXIC`, `NDX`→`^NDX`. |
+| `NasdaqApiClient` | — | `api.nasdaq.com` (`GET /api/quote/{symbol}/info?assetclass={index\|stocks}`) | Keyless. Robust number parsing (`"26,214.17"`, `"--"`→NaN). Asset class auto-detected: `^`-prefixed/index aliases → `index`, stocks (e.g. `AAPL`) → `stocks`. |
+| `YahooFinanceClient` | — | Yahoo chart v8 API | Kept for whitelisted environments; Yahoo frequently rate-limits datacenter IPs → prefer Finnhub/Nasdaq. |
 | `CsvReplayProvider` | — | CSV file | Deterministic offline demos/tests. Lines: `epochMillis,price` or `yyyy-MM-dd'T'HH:mm:ss,price`; `#` comments ignored. `hasNext()` false when exhausted. |
 
-Choose via `--provider NASDAQ|YAHOO|FINNHUB|CSV` (default NASDAQ) or `--demo`/`--replay`.
+Choose via `--provider NASDAQ|YAHOO|FINNHUB|CSV` (default FINNHUB) or `--demo`/`--replay`. `--symbol` accepts **any ticker** (`AAPL`, `MSFT`, `^NDX`, `COMP`, …).
 
 ---
 
@@ -131,12 +131,12 @@ See `src/main/java/com/openclaw/bot/sentiment/README.md` for the full sentiment 
 
 | Flag | Env | Default | Meaning |
 |------|-----|---------|---------|
-| `--symbol SYM` | — | `COMP` | Index symbol |
+| `--symbol SYM` | — | `COMP` | Any ticker: `AAPL`, `MSFT`, `^NDX`, … |
 | `--interval SEC` | — | `60` | Poll interval (seconds) |
 | `--once` | — | off | Single tick then exit (cron/smoke) |
 | `--demo` | — | off | Replay + loopback SMTP sink (no real email) |
 | `--replay FILE` | — | — | CSV for demo/CSV provider |
-| `--provider NAME` | — | `NASDAQ` | `NASDAQ|YAHOO|FINNHUB|CSV` |
+| `--provider NAME` | — | `FINNHUB` | `NASDAQ|YAHOO|FINNHUB|CSV` |
 | `--finnhub-key KEY` | `FINNHUB_API_KEY` | — | Required for FINNHUB |
 | `--model MODEL` | — | `gemma4-e4b-64k:latest` | Ollama model tag |
 | `--ollama-url URL` | — | `http://localhost:11434` | Ollama base URL |

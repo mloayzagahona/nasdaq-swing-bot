@@ -27,9 +27,13 @@ is only required when executing DJL-based classes (sentiment CLI/poller), not fo
 java -jar target/nasdaq-swing-bot-0.1.0.jar --demo \
   --replay data/replay.csv --ollama-url http://127.0.0.1:11435
 
-# Live (Nasdaq public API + local Ollama)
+# Live (default provider FINNHUB — set FINNHUB_API_KEY; any US ticker)
+FINNHUB_API_KEY=... java -jar target/nasdaq-swing-bot-0.1.0.jar \
+  --ollama-url http://127.0.0.1:11435 --symbol AAPL
+
+# Keyless live variant (Nasdaq public API, auto-detects index vs stock)
 java -jar target/nasdaq-swing-bot-0.1.0.jar \
-  --ollama-url http://127.0.0.1:11435 --symbol COMP
+  --provider NASDAQ --ollama-url http://127.0.0.1:11435 --symbol AAPL
 
 # Single tick then exit (cron / smoke test)
 java -jar target/nasdaq-swing-bot-0.1.0.jar --once
@@ -38,8 +42,10 @@ java -jar target/nasdaq-swing-bot-0.1.0.jar --once
 - Config precedence: `--flag` > env > default (see `BotConfig`). Env vars:
   `SMTP_HOST/PORT/USERNAME/PASSWORD`, `MAIL_TO`, `MAIL_FROM`, `FINNHUB_API_KEY`,
   `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `BOT_STATE`, `BOT_CAPTURE_DIR`.
-- Providers: `--provider NASDAQ|YAHOO|FINNHUB|CSV` (default NASDAQ). FINNHUB
+- Providers: `--provider NASDAQ|YAHOO|FINNHUB|CSV` (default FINNHUB). FINNHUB
   requires `--finnhub-key` or `FINNHUB_API_KEY`; CSV uses `--replay FILE`.
+  `--symbol` accepts any ticker (e.g. `AAPL`, `MSFT`, `^NDX`); the Nasdaq
+  provider auto-detects index vs stock asset class.
 - `--demo` delivers to a loopback SMTP sink (port 2525) and appends to
   `capture/debug-smtp.log`; without SMTP credentials the bot writes RFC-822
   `.eml` files under `capture/` — it never drops an alert silently.

@@ -5,6 +5,8 @@ import com.openclaw.bot.ai.AiNarrator;
 import com.openclaw.bot.ai.OllamaClient;
 import com.openclaw.bot.bot.NasdaqBot;
 import com.openclaw.bot.config.BotConfig;
+import com.openclaw.bot.decision.DecisionConfig;
+import com.openclaw.bot.decision.TradeSignal;
 import com.openclaw.bot.email.DebugSmtpSink;
 import com.openclaw.bot.email.EmailSender;
 import com.openclaw.bot.email.FileEmailSender;
@@ -14,16 +16,22 @@ import com.openclaw.bot.market.FinnhubClient;
 import com.openclaw.bot.market.MarketDataProvider;
 import com.openclaw.bot.market.NasdaqApiClient;
 import com.openclaw.bot.market.YahooFinanceClient;
+import com.openclaw.bot.risk.RiskConfig;
 import com.openclaw.bot.state.StateStore;
 import com.openclaw.bot.swing.SwingDetector;
 import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.Set;
 
 /**
  * Entry point. Usage examples:
  *
  * <pre>
- *   # live mode (Nasdaq public API + local Ollama)
- *   java -jar target/nasdaq-swing-bot-0.1.0.jar --symbol COMP --interval 60
+ *   # live mode: any US ticker via Finnhub (default provider) — needs FINNHUB_API_KEY
+ *   java -jar target/nasdaq-swing-bot-0.1.0.jar --symbol AAPL --interval 60
+ *
+ *   # keyless live mode: Nasdaq public API (indexes or stocks, auto-detected)
+ *   java -jar target/nasdaq-swing-bot-0.1.0.jar --provider NASDAQ --symbol AAPL
  *
  *   # one tick, then exit (good for cron / smoke test)
  *   java -jar target/nasdaq-swing-bot-0.1.0.jar --once
@@ -38,11 +46,14 @@ import java.nio.file.Path;
  */
 /**
  * Entry point for the OpenClaw Nasdaq Swing Bot.
- * <p>This class is responsible for parsing command-line arguments, configuring all
- * necessary services (MarketDataProvider, AiNarrator, EmailSender, StateStore),
- * and wiring them together to start the main polling loop in {@link NasdaqBot}.
+ *
+ * <p>This class is responsible for parsing command-line arguments, configuring all necessary
+ * services (MarketDataProvider, AiNarrator, EmailSender, StateStore), and wiring them together to
+ * start the main polling loop in {@link NasdaqBot}.
+ *
  * <p>It supports three primary modes: live polling, single-tick execution, and offline demo mode
  * (using a loopback SMTP sink).
+ *
  * @author OpenClaw Development Team
  */
 public final class Main {
@@ -69,6 +80,26 @@ public final class Main {
         case "--capture-dir" -> b.captureDir(args[++i]);
         case "--provider" -> b.provider(BotConfig.MarketProvider.valueOf(args[++i].toUpperCase()));
         case "--finnhub-key" -> b.finnhubApiKey(args[++i]);
+        case "--decision-min-confluence" -> b.decisionMinConfluence(Double.parseDouble(args[++i]));
+        case "--decision-enabled" -> b.decisionEnabled(true);
+        case "--decision-sentiment-threshold" ->
+            b.decisionSentimentThreshold(Double.parseDouble(args[++i]));
+        case "--decision-cooldown-ms" -> b.decisionCooldownMillis(Long.parseLong(args[++i]));
+        case "--decision-allowed-directions" ->
+            b.decisionAllowedDirections(parseDirections(args[++i]));
+        case "--decision-entry-policy" ->
+            b.decisionEntryPolicy(
+                DecisionConfig.EntryPolicy.valueOf(args[++i].toUpperCase().replace('-', '_')));
+        case "--risk-atr-source" ->
+            b.riskAtrSource(
+                RiskConfig.AtrSource.valueOf(args[++i].toUpperCase().replace('-', '_')));
+        case "--risk-atr-multiplier" -> b.riskAtrMultiplier(Double.parseDouble(args[++i]));
+        case "--risk-target-rr" -> b.riskTargetRiskReward(Double.parseDouble(args[++i]));
+        case "--risk-percent" -> b.riskPercent(Double.parseDouble(args[++i]));
+        case "--risk-equity" -> b.riskEquity(Double.parseDouble(args[++i]));
+        case "--risk-min-size" -> b.riskMinSize(Double.parseDouble(args[++i]));
+        case "--risk-min-stop-distance-pct" ->
+            b.riskMinStopDistancePercent(Double.parseDouble(args[++i]));
         case "-h", "--help" -> {
           usage();
           return;
@@ -90,7 +121,9 @@ public final class Main {
     } else if (cfg.provider == BotConfig.MarketProvider.FINNHUB) {
       if (cfg.finnhubApiKey.isEmpty()) {
         throw new IllegalStateException(
-            "Provider FINNHUB requires an API key (set FINNHUB_API_KEY or --finnhub-key)");
+            "Provider FINNHUB (default) requires an API key: set FINNHUB_API_KEY or pass"
+                + " --finnhub-key KEY. For a keyless run use --provider NASDAQ or --provider"
+                + " YAHOO.");
       }
       market = new FinnhubClient(cfg.symbol, cfg.finnhubApiKey);
     } else {
@@ -125,16 +158,25 @@ public final class Main {
     bot.run();
   }
 
+  private static Set<TradeSignal.Direction> parseDirections(String csv) {
+    String[] parts = csv.split(",");
+    Set<TradeSignal.Direction> out = EnumSet.noneOf(TradeSignal.Direction.class);
+    for (String p : parts) {
+      out.add(TradeSignal.Direction.valueOf(p.trim().toUpperCase()));
+    }
+    return out;
+  }
+
   private static void usage() {
     System.out.println(
         """
         Usage: java -jar nasdaq-swing-bot-0.1.0.jar [options]
-          --symbol SYM          index symbol (COMP default, NDX, ^IXIC for Yahoo)
+          --symbol SYM          any ticker (COMP default; e.g. AAPL, MSFT, ^NDX)
           --interval SEC        polling interval (default 60)
           --once                run a single tick then exit
           --demo                replay mode + built-in SMTP sink (no real email)
           --replay FILE         CSV of millis,price for --demo / CSV provider
-          --provider NAME       NASDAQ | YAHOO | FINNHUB | CSV (default NASDAQ)
+          --provider NAME       NASDAQ | YAHOO | FINNHUB | CSV (default FINNHUB)
           --finnhub-key KEY    Finnhub API key (env FINNHUB_API_KEY; required for FINNHUB)
           --model MODEL         local Ollama model tag
           --ollama-url URL      Ollama server base URL (default http://localhost:11434)
@@ -147,6 +189,19 @@ public final class Main {
           --from ADDR           sender (env MAIL_FROM)
           --state FILE          state file (default state/bot-state.json)
           --capture-dir DIR     offline alert capture dir (default capture)
+          --decision-min-confluence D   min confidence to emit a trade (default 0.5)
+          --decision-enabled            enable the trade decision pipeline (default off)
+          --decision-sentiment-threshold D  |score| floor for a sentiment vote (default 0.2)
+          --decision-cooldown-ms MS      min gap between signals (default 300000)
+          --decision-allowed-directions CSV  BUY,SELL subset (default BUY,SELL)
+          --decision-entry-policy P      AT_SIGNAL | AT_EXTREME (default AT_SIGNAL)
+          --risk-atr-source S            DAY_RANGE_PROXY | ROLLING_STDEV | TRUE_ATR (default DAY_RANGE_PROXY)
+          --risk-atr-multiplier M        stop = M × ATR (default 1.5)
+          --risk-target-rr R             target = R × stop distance (default 2.0)
+          --risk-percent P               % of equity risked per trade (default 1.0)
+          --risk-equity E                account equity for sizing (default 10000)
+          --risk-min-size S              minimum position size (default 1.0)
+          --risk-min-stop-distance-pct P reject if stop < P% of entry (default 0.1)
         """);
   }
 }

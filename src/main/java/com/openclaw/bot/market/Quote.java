@@ -24,7 +24,9 @@ public record Quote(
 
   /**
    * Calculates the percentage change of the last price relative to the previous session close.
-   * @return The daily percentage change (as a decimal value). Returns 0.0 if {@code prevClose} is zero.
+   *
+   * @return The daily percentage change (as a decimal value). Returns 0.0 if {@code prevClose} is
+   *     zero.
    */
   public double dayChangePct() {
     return prevClose > 0 ? (last - prevClose) / prevClose * 100.0 : 0.0;

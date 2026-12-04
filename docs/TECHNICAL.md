@@ -96,7 +96,7 @@ assert:
 
 | Source | Endpoint | Status on this box |
 |---|---|---|
-| **Nasdaq public API** | `https://api.nasdaq.com/api/quote/{SYM}/info?assetclass=index` | ✅ works (needs browser UA header) |
+| **Nasdaq public API** | `https://api.nasdaq.com/api/quote/{SYM}/info?assetclass={index\|stocks}` | ✅ works (needs browser UA header); asset class auto-detected from symbol |
 | Nasdaq historical | `.../api/quote/{SYM}/chart?assetclass=index` | ✅ works (daily OHLC rows) |
 | Yahoo Finance | `query1.finance.yahoo.com/v8/finance/chart/...` | ❌ `Too Many Requests` |
 | CNBC | quote webservice | ❌ `Access Denied` (Akamai) |
@@ -116,8 +116,8 @@ the delayed Nasdaq snapshot. `FinnhubClient` implements `MarketDataProvider`
 - Free tier is 30 calls/min — the bot's 1/min cadence is well within that.
 - **No credentials are stored in code.** The key is read from env
   `FINNHUB_API_KEY` or `--finnhub-key KEY` (CLI) and held in `BotConfig` memory only.
-- Select with `--provider FINNHUB` (default remains `NASDAQ`); a missing key is a
-  hard startup error, not a silent fallback.
+- Select with `--provider FINNHUB` — **this is now the default**; a missing key is a
+  hard startup error, not a silent fallback (use `--provider NASDAQ` for a keyless run).
 
 **Consequences**
 
@@ -205,8 +205,8 @@ Precedence: JVM arg → environment variable → default.
 
 | CLI flag | Env var | Default | Meaning |
 |---|---|---|---|
-| `--symbol` | `SYMBOL` | `COMP` | Index: `COMP` or `NDX` |
-| `--provider` | `PROVIDER` | `NASDAQ` | `NASDAQ` \| `YAHOO` \| `FINNHUB` \| `CSV` |
+| `--symbol` | `SYMBOL` | `COMP` | Any ticker: `COMP`, `NDX`, `^IXIC`, `AAPL`, `MSFT`, … |
+| `--provider` | `PROVIDER` | `FINNHUB` | `NASDAQ` \| `YAHOO` \| `FINNHUB` \| `CSV` |
 | `--finnhub-key` | `FINNHUB_API_KEY` | (empty) | Finnhub API key; required when provider is `FINNHUB` |
 | `--interval` | `INTERVAL_SECONDS` | `60` | Live polling period (s) |
 | `--once` | — | off | Single tick then exit |
